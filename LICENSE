@@ -19,3 +19,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+Attribution Notice (SMPTE ST 268-1 Codec Features):
+
+Support for RLE compression, 32/64-bit floating-point elements, 1-bit bilevel
+elements, YCbCr subsampled descriptors (100-103), multi-element I/O, and
+user-defined header data is informed by the design of Patrick A. Palmer's
+open-source DPX library (BSD-3-Clause, Copyright (c) 2009 Patrick A. Palmer).

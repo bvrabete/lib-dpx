@@ -1,9 +1,22 @@
+/*
+ * libdpx - Standalone C99 SMPTE ST 268-1 (DPX V2.0) library
+ * Copyright (c) 2026 Brad Vrabete (MIT License)
+ *
+ * SMPTE DPX codec features (RLE, 32/64-bit float, 1-bit, YCbCr 100-103,
+ * multi-element, and user-defined data) informed by Patrick A. Palmer's
+ * open-source DPX library (BSD-3-Clause, Copyright (c) 2009 Patrick A. Palmer).
+ */
+
 #include "dpx.h"
 #include "dpx_endian.h"
 
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+
+const char *dpx_version(void) {
+    return LIBDPX_VERSION_STRING;
+}
 
 static void dpx_copy_str(char *dst, size_t dst_size, const char *src) {
     if (!dst || dst_size == 0) return;
@@ -42,14 +55,41 @@ uint8_t dpx_descriptor_components(uint8_t descriptor) {
             return 1;
         case DPX_DESC_CHROMINANCE:
         case DPX_DESC_COMPOSITE:
+        case DPX_DESC_CB_Y_CR_Y:
             return 2;
         case DPX_DESC_RGB:
+        case DPX_DESC_CB_Y_A_CR_Y_A:
+        case DPX_DESC_CB_Y_CR:
             return 3;
         case DPX_DESC_RGBA:
         case DPX_DESC_ABGR:
+        case DPX_DESC_CB_Y_CR_A:
             return 4;
         default:
             return 0;
+    }
+}
+
+static size_t dpx_row_sample_count(uint32_t width, uint8_t descriptor) {
+    if (descriptor == DPX_DESC_CB_Y_CR_Y) {
+        return (((size_t)width + 1u) / 2u) * 4u;
+    }
+    if (descriptor == DPX_DESC_CB_Y_A_CR_Y_A) {
+        return (((size_t)width + 1u) / 2u) * 6u;
+    }
+    return (size_t)width * dpx_descriptor_components(descriptor);
+}
+
+static size_t dpx_unpacked_bpc(uint8_t bit_depth) {
+    switch (bit_depth) {
+        case 1:
+        case 8:  return 1u;
+        case 10:
+        case 12:
+        case 16: return 2u;
+        case 32: return 4u;
+        case 64: return 8u;
+        default: return 0u;
     }
 }
 
@@ -65,7 +105,6 @@ void dpx_header_init(dpx_header_t *hdr, uint32_t width, uint32_t height,
     memset(hdr, 0xFF, sizeof(*hdr));
     hdr->endian = endian;
 
-    /* File header */
     memset(&hdr->file, 0, sizeof(hdr->file));
     hdr->file.magic = (endian == DPX_ENDIAN_BIG) ? DPX_MAGIC_BE : DPX_MAGIC_LE;
     hdr->file.offset = DPX_MIN_HEADER_SIZE;
@@ -76,7 +115,6 @@ void dpx_header_init(dpx_header_t *hdr, uint32_t width, uint32_t height,
     hdr->file.user_size = 0;
     hdr->file.encrypt_key = DPX_UNDEF_U32;
 
-    /* Image info */
     hdr->image.orientation = 0;
     hdr->image.element_count = 1;
     hdr->image.pixels_per_line = width;
@@ -106,8 +144,8 @@ void dpx_header_init(dpx_header_t *hdr, uint32_t width, uint32_t height,
     el0->low_data = 0;
     el0->high_data = dpx_max_code_val(bit_depth);
     el0->descriptor = (uint8_t)descriptor;
-    el0->transfer = 2;     /* Linear */
-    el0->colorimetric = 2; /* Linear */
+    el0->transfer = 2;
+    el0->colorimetric = 2;
     el0->bit_depth = bit_depth;
     el0->packing = (uint16_t)packing;
     el0->encoding = DPX_ENCODING_NONE;
@@ -115,13 +153,11 @@ void dpx_header_init(dpx_header_t *hdr, uint32_t width, uint32_t height,
     el0->eol_padding = 0;
     el0->eoi_padding = 0;
 
-    /* Source info strings */
     memset(hdr->source.file_name, 0, sizeof(hdr->source.file_name));
     memset(hdr->source.creation_time, 0, sizeof(hdr->source.creation_time));
     memset(hdr->source.input_device, 0, sizeof(hdr->source.input_device));
     memset(hdr->source.input_serial, 0, sizeof(hdr->source.input_serial));
 
-    /* Film info strings */
     memset(hdr->film.film_mfg_id, 0, sizeof(hdr->film.film_mfg_id));
     memset(hdr->film.film_type, 0, sizeof(hdr->film.film_type));
     memset(hdr->film.offset, 0, sizeof(hdr->film.offset));
@@ -162,37 +198,40 @@ static dpx_status_t dpx_validate_element(const dpx_header_t *hdr, uint16_t idx) 
     }
     const dpx_image_element_t *el = &hdr->image.elements[idx];
     if (dpx_descriptor_components(el->descriptor) == 0) return DPX_ERR_UNSUPPORTED;
-    if (el->bit_depth != 8 && el->bit_depth != 10 && el->bit_depth != 12 && el->bit_depth != 16) {
+    if (dpx_unpacked_bpc(el->bit_depth) == 0) return DPX_ERR_UNSUPPORTED;
+    if (el->packing > DPX_PACKING_FILLED_B) return DPX_ERR_UNSUPPORTED;
+    if (el->encoding != DPX_ENCODING_NONE && el->encoding != DPX_ENCODING_RLE) {
         return DPX_ERR_UNSUPPORTED;
     }
-    if (el->packing > DPX_PACKING_FILLED_B) return DPX_ERR_UNSUPPORTED;
-    if (el->encoding != DPX_ENCODING_NONE) return DPX_ERR_UNSUPPORTED;
     return DPX_OK;
 }
 
 size_t dpx_unpacked_buffer_size(const dpx_header_t *hdr, uint16_t element_index) {
     if (dpx_validate_element(hdr, element_index) != DPX_OK) return 0;
     const dpx_image_element_t *el = &hdr->image.elements[element_index];
-    size_t comp = dpx_descriptor_components(el->descriptor);
-    size_t w = hdr->image.pixels_per_line;
+    size_t row_samples = dpx_row_sample_count(hdr->image.pixels_per_line, el->descriptor);
     size_t h = hdr->image.lines_per_element;
-    size_t bpc = (el->bit_depth == 8) ? 1u : 2u;
+    size_t bpc = dpx_unpacked_bpc(el->bit_depth);
 
-    if (w > SIZE_MAX / h) return 0;
-    size_t px = w * h;
-    if (px > SIZE_MAX / comp) return 0;
-    size_t samples = px * comp;
-    if (samples > SIZE_MAX / bpc) return 0;
-    return samples * bpc;
+    if (row_samples > SIZE_MAX / h) return 0;
+    size_t total_samples = row_samples * h;
+    if (total_samples > SIZE_MAX / bpc) return 0;
+    return total_samples * bpc;
 }
 
-static size_t dpx_row_packed_bytes(uint32_t width, uint8_t comp, uint8_t bit_depth, uint16_t packing) {
-    size_t row_samples = (size_t)width * comp;
+static size_t dpx_row_packed_bytes(uint32_t width, uint8_t descriptor, uint8_t bit_depth, uint16_t packing) {
+    size_t row_samples = dpx_row_sample_count(width, descriptor);
     switch (bit_depth) {
+        case 1:
+            return ((row_samples + 31u) / 32u) * 4u;
         case 8:
             return row_samples;
         case 16:
             return row_samples * 2u;
+        case 32:
+            return row_samples * 4u;
+        case 64:
+            return row_samples * 8u;
         case 10:
             if (packing == DPX_PACKING_PACKED) {
                 size_t bits = row_samples * 10u;
@@ -213,12 +252,15 @@ static size_t dpx_row_packed_bytes(uint32_t width, uint8_t comp, uint8_t bit_dep
 size_t dpx_packed_data_size(const dpx_header_t *hdr, uint16_t element_index) {
     if (dpx_validate_element(hdr, element_index) != DPX_OK) return 0;
     const dpx_image_element_t *el = &hdr->image.elements[element_index];
-    uint8_t comp = dpx_descriptor_components(el->descriptor);
-    size_t row_bytes = dpx_row_packed_bytes(hdr->image.pixels_per_line, comp, el->bit_depth, el->packing);
+    size_t row_bytes = dpx_row_packed_bytes(hdr->image.pixels_per_line, el->descriptor,
+                                            el->bit_depth, el->packing);
     size_t eol = (el->eol_padding == DPX_UNDEF_U32) ? 0 : el->eol_padding;
+    size_t eoi = (el->eoi_padding == DPX_UNDEF_U32) ? 0 : el->eoi_padding;
     size_t row_stride = row_bytes + eol;
     if (row_stride > SIZE_MAX / hdr->image.lines_per_element) return 0;
-    return row_stride * hdr->image.lines_per_element;
+    size_t total = row_stride * hdr->image.lines_per_element;
+    if (total > SIZE_MAX - eoi) return 0;
+    return total + eoi;
 }
 
 dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf_size) {
@@ -237,7 +279,6 @@ dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf
         return DPX_ERR_BAD_MAGIC;
     }
 
-    /* File header (0..767) */
     hdr->file.magic = dpx_read_u32(buf + 0, le);
     hdr->file.offset = dpx_read_u32(buf + 4, le);
     memcpy(hdr->file.version, buf + 8, 8);
@@ -253,7 +294,6 @@ dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf
     memcpy(hdr->file.copyright, buf + 460, 200);
     hdr->file.encrypt_key = dpx_read_u32(buf + 660, le);
 
-    /* Image info (768..1407) */
     const uint8_t *ih = buf + 768;
     hdr->image.orientation = dpx_read_u16(ih + 0, le);
     hdr->image.element_count = dpx_read_u16(ih + 2, le);
@@ -283,7 +323,6 @@ dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf
         memcpy(el->description, ep + 40, 32);
     }
 
-    /* Source info (1408..1663) */
     const uint8_t *sh = buf + 1408;
     hdr->source.x_offset = dpx_read_u32(sh + 0, le);
     hdr->source.y_offset = dpx_read_u32(sh + 4, le);
@@ -301,7 +340,6 @@ dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf
     hdr->source.x_scanned_size = dpx_read_f32(sh + 228, le);
     hdr->source.y_scanned_size = dpx_read_f32(sh + 232, le);
 
-    /* Industry headers (1664..2047) if present */
     if (buf_size >= DPX_MIN_HEADER_SIZE && hdr->file.industry_size >= DPX_INDUSTRY_HEADER_SIZE) {
         const uint8_t *fh = buf + 1664;
         memcpy(hdr->film.film_mfg_id, fh + 0, 2);
@@ -350,8 +388,7 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
     int le = (hdr->endian == DPX_ENDIAN_LITTLE) ? 1 : 0;
     memset(buf, 0, DPX_MIN_HEADER_SIZE);
 
-    /* File header (0..767) */
-    dpx_write_u32(buf + 0, DPX_MAGIC_BE, le); /* Writes "SDPX" in BE or "XPDS" in LE */
+    dpx_write_u32(buf + 0, DPX_MAGIC_BE, le);
     dpx_write_u32(buf + 4, hdr->file.offset, le);
     memcpy(buf + 8, hdr->file.version, 8);
     dpx_write_u32(buf + 16, hdr->file.file_size, le);
@@ -366,7 +403,6 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
     memcpy(buf + 460, hdr->file.copyright, 200);
     dpx_write_u32(buf + 660, hdr->file.encrypt_key, le);
 
-    /* Image info (768..1407) */
     uint8_t *ih = buf + 768;
     dpx_write_u16(ih + 0, hdr->image.orientation, le);
     dpx_write_u16(ih + 2, hdr->image.element_count, le);
@@ -393,7 +429,6 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
         memcpy(ep + 40, el->description, 32);
     }
 
-    /* Source info (1408..1663) */
     uint8_t *sh = buf + 1408;
     dpx_write_u32(sh + 0, hdr->source.x_offset, le);
     dpx_write_u32(sh + 4, hdr->source.y_offset, le);
@@ -411,7 +446,6 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
     dpx_write_f32(sh + 228, hdr->source.x_scanned_size, le);
     dpx_write_f32(sh + 232, hdr->source.y_scanned_size, le);
 
-    /* Film info (1664..1919) */
     uint8_t *fh = buf + 1664;
     memcpy(fh + 0, hdr->film.film_mfg_id, 2);
     memcpy(fh + 2, hdr->film.film_type, 2);
@@ -427,7 +461,6 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
     memcpy(fh + 68, hdr->film.frame_id, 32);
     memcpy(fh + 100, hdr->film.slate_info, 100);
 
-    /* TV info (1920..2047) */
     uint8_t *th = buf + 1920;
     dpx_write_u32(th + 0, hdr->tv.time_code, le);
     dpx_write_u32(th + 4, hdr->tv.user_bits, le);
@@ -473,8 +506,33 @@ static int dpx_io_write_exact(const dpx_io_t *io, const void *src, size_t size) 
 
 static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
                            uint8_t bit_depth, uint16_t packing, int le) {
+    if (bit_depth == 1) {
+        uint8_t *out = (uint8_t *)dst;
+        for (size_t i = 0; i < row_samples; ++i) {
+            uint8_t byte = src[i >> 3];
+            out[i] = (uint8_t)((byte >> (7u - (i & 7u))) & 1u);
+        }
+        return;
+    }
+
     if (bit_depth == 8) {
         memcpy(dst, src, row_samples);
+        return;
+    }
+
+    if (bit_depth == 32) {
+        float *out = (float *)dst;
+        for (size_t i = 0; i < row_samples; ++i) {
+            out[i] = dpx_read_f32(src + i * 4, le);
+        }
+        return;
+    }
+
+    if (bit_depth == 64) {
+        double *out = (double *)dst;
+        for (size_t i = 0; i < row_samples; ++i) {
+            out[i] = dpx_read_f64(src + i * 8, le);
+        }
         return;
     }
 
@@ -496,7 +554,6 @@ static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
                 out[i] = (uint16_t)(dpx_read_u16(src + i * 2, le) & 0x0FFFu);
             }
         } else {
-            /* Packing 0: tightly packed 12-bit bitstream in 32-bit words */
             uint64_t acc = 0;
             int bits = 0;
             size_t widx = 0;
@@ -537,7 +594,6 @@ static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
                 if (i < row_samples) out[i++] = (uint16_t)((w >> 20) & 0x3FFu);
             }
         } else {
-            /* Packing 0: tightly packed 10-bit bitstream in 32-bit words */
             uint64_t acc = 0;
             int bits = 0;
             size_t widx = 0;
@@ -558,8 +614,36 @@ static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
 
 static void dpx_pack_row(const void *src, uint8_t *dst, size_t row_samples,
                          uint8_t bit_depth, uint16_t packing, int le) {
+    if (bit_depth == 1) {
+        const uint8_t *in = (const uint8_t *)src;
+        size_t packed_bytes = ((row_samples + 31u) / 32u) * 4u;
+        memset(dst, 0, packed_bytes);
+        for (size_t i = 0; i < row_samples; ++i) {
+            if (in[i] & 1u) {
+                dst[i >> 3] |= (uint8_t)(1u << (7u - (i & 7u)));
+            }
+        }
+        return;
+    }
+
     if (bit_depth == 8) {
         memcpy(dst, src, row_samples);
+        return;
+    }
+
+    if (bit_depth == 32) {
+        const float *in = (const float *)src;
+        for (size_t i = 0; i < row_samples; ++i) {
+            dpx_write_f32(dst + i * 4, in[i], le);
+        }
+        return;
+    }
+
+    if (bit_depth == 64) {
+        const double *in = (const double *)src;
+        for (size_t i = 0; i < row_samples; ++i) {
+            dpx_write_f64(dst + i * 8, in[i], le);
+        }
         return;
     }
 
@@ -645,16 +729,72 @@ static void dpx_pack_row(const void *src, uint8_t *dst, size_t row_samples,
     }
 }
 
-dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t element_index,
-                                 void **out_pixels, size_t *out_size) {
-    if (!io || !io->read || !hdr || !out_pixels) return DPX_ERR_INVALID_ARG;
-    *out_pixels = NULL;
-    if (out_size) *out_size = 0;
+/* Row-based RLE compression/decompression on packed row bytes.
+ * Control byte:
+ *   0x00       -> end of row
+ *   0x80 | n   -> run of n identical bytes (followed by 1 byte)
+ *   n (1..127) -> literal run of n bytes (followed by n bytes)
+ */
+static size_t dpx_rle_compress_bytes(const uint8_t *src, size_t len, uint8_t *dst) {
+    size_t i = 0;
+    size_t out = 0;
+    while (i < len) {
+        uint8_t cur = src[i];
+        size_t run = 1;
+        while (i + run < len && run < 127 && src[i + run] == cur) {
+            run++;
+        }
+        if (run >= 3) {
+            dst[out++] = (uint8_t)(0x80u | run);
+            dst[out++] = cur;
+            i += run;
+        } else {
+            size_t lit_start = i;
+            size_t lit_len = 0;
+            while (i < len && lit_len < 127) {
+                uint8_t v = src[i];
+                size_t next_run = 1;
+                while (i + next_run < len && next_run < 3 && src[i + next_run] == v) {
+                    next_run++;
+                }
+                if (next_run >= 3 && lit_len > 0) break;
+                lit_len++;
+                i++;
+            }
+            dst[out++] = (uint8_t)lit_len;
+            memcpy(dst + out, src + lit_start, lit_len);
+            out += lit_len;
+        }
+    }
+    dst[out++] = 0;
+    return out;
+}
 
+static dpx_status_t dpx_rle_read_row(const dpx_io_t *io, uint8_t *dst, size_t expected_bytes) {
+    size_t out = 0;
+    for (;;) {
+        uint8_t ctrl = 0;
+        if (dpx_io_read_exact(io, &ctrl, 1) != DPX_OK) return DPX_ERR_IO;
+        if (ctrl == 0) {
+            return (out == expected_bytes) ? DPX_OK : DPX_ERR_CORRUPT;
+        }
+        size_t count = ctrl & 0x7Fu;
+        if (out + count > expected_bytes) return DPX_ERR_CORRUPT;
+        if (ctrl & 0x80u) {
+            uint8_t val = 0;
+            if (dpx_io_read_exact(io, &val, 1) != DPX_OK) return DPX_ERR_IO;
+            memset(dst + out, val, count);
+        } else {
+            if (dpx_io_read_exact(io, dst + out, count) != DPX_OK) return DPX_ERR_IO;
+        }
+        out += count;
+    }
+}
+
+static dpx_status_t dpx_read_header_internal(const dpx_io_t *io, dpx_header_t *hdr, size_t *out_hdr_read) {
     uint8_t hdr_buf[DPX_MIN_HEADER_SIZE];
     if (dpx_io_read_exact(io, hdr_buf, DPX_GENERIC_HEADER_SIZE) != DPX_OK) return DPX_ERR_IO;
 
-    /* Peek endianness and industry_size to decide whether to read remaining 384 bytes */
     int le = (hdr_buf[0] == 'X' && hdr_buf[1] == 'P' && hdr_buf[2] == 'D' && hdr_buf[3] == 'S') ? 1 : 0;
     uint32_t ind_size = dpx_read_u32(hdr_buf + 28, le);
     size_t hdr_read = DPX_GENERIC_HEADER_SIZE;
@@ -664,8 +804,18 @@ dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t
         }
         hdr_read = DPX_MIN_HEADER_SIZE;
     }
+    if (out_hdr_read) *out_hdr_read = hdr_read;
+    return dpx_header_decode(hdr, hdr_buf, hdr_read);
+}
 
-    dpx_status_t st = dpx_header_decode(hdr, hdr_buf, hdr_read);
+dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t element_index,
+                                 void **out_pixels, size_t *out_size) {
+    if (!io || !io->read || !hdr || !out_pixels) return DPX_ERR_INVALID_ARG;
+    *out_pixels = NULL;
+    if (out_size) *out_size = 0;
+
+    size_t hdr_read = 0;
+    dpx_status_t st = dpx_read_header_internal(io, hdr, &hdr_read);
     if (st != DPX_OK) return st;
 
     st = dpx_validate_element(hdr, element_index);
@@ -693,12 +843,12 @@ dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t
     uint8_t *pixels = (uint8_t *)malloc(unpacked_bytes);
     if (!pixels) return DPX_ERR_OOM;
 
-    uint8_t comp = dpx_descriptor_components(el->descriptor);
-    size_t row_samples = (size_t)hdr->image.pixels_per_line * comp;
-    size_t row_packed = dpx_row_packed_bytes(hdr->image.pixels_per_line, comp, el->bit_depth, el->packing);
+    size_t row_samples = dpx_row_sample_count(hdr->image.pixels_per_line, el->descriptor);
+    size_t row_packed = dpx_row_packed_bytes(hdr->image.pixels_per_line, el->descriptor,
+                                             el->bit_depth, el->packing);
     size_t eol = (el->eol_padding == DPX_UNDEF_U32) ? 0 : el->eol_padding;
     size_t row_stride = row_packed + eol;
-    size_t out_bpc = (el->bit_depth == 8) ? 1u : 2u;
+    size_t out_bpc = dpx_unpacked_bpc(el->bit_depth);
     size_t row_unpacked = row_samples * out_bpc;
 
     uint8_t *row_buf = (uint8_t *)malloc(row_stride);
@@ -709,10 +859,19 @@ dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t
 
     int file_le = (hdr->endian == DPX_ENDIAN_LITTLE) ? 1 : 0;
     for (uint32_t y = 0; y < hdr->image.lines_per_element; ++y) {
-        if (dpx_io_read_exact(io, row_buf, row_stride) != DPX_OK) {
-            free(row_buf);
-            free(pixels);
-            return DPX_ERR_IO;
+        if (el->encoding == DPX_ENCODING_RLE) {
+            st = dpx_rle_read_row(io, row_buf, row_stride);
+            if (st != DPX_OK) {
+                free(row_buf);
+                free(pixels);
+                return st;
+            }
+        } else {
+            if (dpx_io_read_exact(io, row_buf, row_stride) != DPX_OK) {
+                free(row_buf);
+                free(pixels);
+                return DPX_ERR_IO;
+            }
         }
         dpx_unpack_row(row_buf, pixels + (size_t)y * row_unpacked, row_samples,
                        el->bit_depth, el->packing, file_le);
@@ -729,29 +888,69 @@ dpx_status_t dpx_read_io(const dpx_io_t *io, dpx_header_t *hdr,
     return dpx_read_element_io(io, hdr, 0, out_pixels, out_size);
 }
 
-dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr,
-                          const void *pixels) {
-    if (!io || !io->write || !hdr || !pixels) return DPX_ERR_INVALID_ARG;
-    dpx_status_t st = dpx_validate_element(hdr, 0);
-    if (st != DPX_OK) return st;
+dpx_status_t dpx_read_user_data_io(const dpx_io_t *io, const dpx_header_t *hdr,
+                                   void **out_user_data, size_t *out_size) {
+    if (!io || !io->read || !hdr || !out_user_data) return DPX_ERR_INVALID_ARG;
+    *out_user_data = NULL;
+    if (out_size) *out_size = 0;
+    if (hdr->file.user_size == 0 || hdr->file.user_size == DPX_UNDEF_U32) return DPX_OK;
+
+    uint64_t user_off = (uint64_t)hdr->file.generic_size + (uint64_t)hdr->file.industry_size;
+    if (!io->seek || io->seek(io->user, (int64_t)user_off, SEEK_SET) != 0) return DPX_ERR_IO;
+
+    void *buf = malloc(hdr->file.user_size);
+    if (!buf) return DPX_ERR_OOM;
+    if (dpx_io_read_exact(io, buf, hdr->file.user_size) != DPX_OK) {
+        free(buf);
+        return DPX_ERR_IO;
+    }
+    *out_user_data = buf;
+    if (out_size) *out_size = hdr->file.user_size;
+    return DPX_OK;
+}
+
+dpx_status_t dpx_write_elements_io(const dpx_io_t *io, const dpx_header_t *hdr,
+                                   const void *const *element_pixels,
+                                   const void *user_data) {
+    if (!io || !io->write || !hdr || !element_pixels) return DPX_ERR_INVALID_ARG;
+    if (hdr->image.element_count == 0 || hdr->image.element_count > DPX_MAX_ELEMENTS) {
+        return DPX_ERR_INVALID_ARG;
+    }
+    for (uint16_t e = 0; e < hdr->image.element_count; ++e) {
+        dpx_status_t st = dpx_validate_element(hdr, e);
+        if (st != DPX_OK) return st;
+        if (!element_pixels[e]) return DPX_ERR_INVALID_ARG;
+    }
 
     dpx_header_t out_hdr = *hdr;
-    if (out_hdr.file.offset < DPX_MIN_HEADER_SIZE) {
-        out_hdr.file.offset = DPX_MIN_HEADER_SIZE;
+    uint32_t user_sz = (out_hdr.file.user_size == DPX_UNDEF_U32) ? 0u : out_hdr.file.user_size;
+    uint32_t min_off = DPX_MIN_HEADER_SIZE + user_sz;
+    if (out_hdr.file.offset < min_off) {
+        out_hdr.file.offset = min_off;
     }
-    out_hdr.image.elements[0].data_offset = out_hdr.file.offset;
-    size_t packed_sz = dpx_packed_data_size(&out_hdr, 0);
-    out_hdr.file.file_size = (uint32_t)(out_hdr.file.offset + packed_sz);
 
     uint8_t hdr_buf[DPX_MIN_HEADER_SIZE];
-    st = dpx_header_encode(&out_hdr, hdr_buf, sizeof(hdr_buf));
+    dpx_status_t st = dpx_header_encode(&out_hdr, hdr_buf, sizeof(hdr_buf));
     if (st != DPX_OK) return st;
-
     if (dpx_io_write_exact(io, hdr_buf, DPX_MIN_HEADER_SIZE) != DPX_OK) return DPX_ERR_IO;
 
-    /* Pad up to data offset if offset > 2048 */
-    if (out_hdr.file.offset > DPX_MIN_HEADER_SIZE) {
-        size_t pad = out_hdr.file.offset - DPX_MIN_HEADER_SIZE;
+    if (user_sz > 0) {
+        if (user_data) {
+            if (dpx_io_write_exact(io, user_data, user_sz) != DPX_OK) return DPX_ERR_IO;
+        } else {
+            uint8_t zero[256];
+            memset(zero, 0, sizeof(zero));
+            size_t rem = user_sz;
+            while (rem > 0) {
+                size_t chunk = (rem < sizeof(zero)) ? rem : sizeof(zero);
+                if (dpx_io_write_exact(io, zero, chunk) != DPX_OK) return DPX_ERR_IO;
+                rem -= chunk;
+            }
+        }
+    }
+
+    if (out_hdr.file.offset > min_off) {
+        size_t pad = out_hdr.file.offset - min_off;
         uint8_t zero[256];
         memset(zero, 0, sizeof(zero));
         while (pad > 0) {
@@ -761,31 +960,87 @@ dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr,
         }
     }
 
-    const dpx_image_element_t *el = &out_hdr.image.elements[0];
-    uint8_t comp = dpx_descriptor_components(el->descriptor);
-    size_t row_samples = (size_t)out_hdr.image.pixels_per_line * comp;
-    size_t row_packed = dpx_row_packed_bytes(out_hdr.image.pixels_per_line, comp, el->bit_depth, el->packing);
-    size_t eol = (el->eol_padding == DPX_UNDEF_U32) ? 0 : el->eol_padding;
-    size_t row_stride = row_packed + eol;
-    size_t in_bpc = (el->bit_depth == 8) ? 1u : 2u;
-    size_t row_unpacked = row_samples * in_bpc;
-
-    uint8_t *row_buf = (uint8_t *)calloc(row_stride, 1);
-    if (!row_buf) return DPX_ERR_OOM;
-
     int file_le = (out_hdr.endian == DPX_ENDIAN_LITTLE) ? 1 : 0;
-    const uint8_t *in_bytes = (const uint8_t *)pixels;
-    for (uint32_t y = 0; y < out_hdr.image.lines_per_element; ++y) {
-        dpx_pack_row(in_bytes + (size_t)y * row_unpacked, row_buf, row_samples,
-                     el->bit_depth, el->packing, file_le);
-        if (dpx_io_write_exact(io, row_buf, row_stride) != DPX_OK) {
-            free(row_buf);
-            return DPX_ERR_IO;
+    uint64_t cur_offset = out_hdr.file.offset;
+
+    for (uint16_t e = 0; e < out_hdr.image.element_count; ++e) {
+        dpx_image_element_t *el = &out_hdr.image.elements[e];
+        el->data_offset = (uint32_t)cur_offset;
+
+        size_t row_samples = dpx_row_sample_count(out_hdr.image.pixels_per_line, el->descriptor);
+        size_t row_packed = dpx_row_packed_bytes(out_hdr.image.pixels_per_line, el->descriptor,
+                                                 el->bit_depth, el->packing);
+        size_t eol = (el->eol_padding == DPX_UNDEF_U32) ? 0 : el->eol_padding;
+        size_t eoi = (el->eoi_padding == DPX_UNDEF_U32) ? 0 : el->eoi_padding;
+        size_t row_stride = row_packed + eol;
+        size_t in_bpc = dpx_unpacked_bpc(el->bit_depth);
+        size_t row_unpacked = row_samples * in_bpc;
+
+        uint8_t *row_buf = (uint8_t *)calloc(row_stride, 1);
+        if (!row_buf) return DPX_ERR_OOM;
+
+        uint8_t *rle_buf = NULL;
+        if (el->encoding == DPX_ENCODING_RLE) {
+            rle_buf = (uint8_t *)malloc(row_stride * 2u + 4u);
+            if (!rle_buf) {
+                free(row_buf);
+                return DPX_ERR_OOM;
+            }
+        }
+
+        const uint8_t *in_bytes = (const uint8_t *)element_pixels[e];
+        for (uint32_t y = 0; y < out_hdr.image.lines_per_element; ++y) {
+            dpx_pack_row(in_bytes + (size_t)y * row_unpacked, row_buf, row_samples,
+                         el->bit_depth, el->packing, file_le);
+            if (el->encoding == DPX_ENCODING_RLE) {
+                size_t rle_len = dpx_rle_compress_bytes(row_buf, row_stride, rle_buf);
+                if (dpx_io_write_exact(io, rle_buf, rle_len) != DPX_OK) {
+                    free(rle_buf);
+                    free(row_buf);
+                    return DPX_ERR_IO;
+                }
+                cur_offset += rle_len;
+            } else {
+                if (dpx_io_write_exact(io, row_buf, row_stride) != DPX_OK) {
+                    free(row_buf);
+                    return DPX_ERR_IO;
+                }
+                cur_offset += row_stride;
+            }
+        }
+
+        free(rle_buf);
+        free(row_buf);
+
+        if (eoi > 0) {
+            uint8_t zero[256];
+            memset(zero, 0, sizeof(zero));
+            size_t rem = eoi;
+            while (rem > 0) {
+                size_t chunk = (rem < sizeof(zero)) ? rem : sizeof(zero);
+                if (dpx_io_write_exact(io, zero, chunk) != DPX_OK) return DPX_ERR_IO;
+                rem -= chunk;
+            }
+            cur_offset += eoi;
         }
     }
 
-    free(row_buf);
+    out_hdr.file.file_size = (uint32_t)cur_offset;
+    if (io->seek) {
+        if (io->seek(io->user, 0, SEEK_SET) == 0) {
+            dpx_header_encode(&out_hdr, hdr_buf, sizeof(hdr_buf));
+            if (dpx_io_write_exact(io, hdr_buf, DPX_MIN_HEADER_SIZE) != DPX_OK) return DPX_ERR_IO;
+        }
+    }
+
     return DPX_OK;
+}
+
+dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr,
+                          const void *pixels) {
+    if (!pixels) return DPX_ERR_INVALID_ARG;
+    const void *arr[1] = { pixels };
+    return dpx_write_elements_io(io, hdr, arr, NULL);
 }
 
 /* FILE* adapters */
