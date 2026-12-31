@@ -1,0 +1,10 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+exec_prefix=${prefix}
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: libdpx
+Description: Standalone C99 library for reading and writing SMPTE DPX V2.0 image files
+Version: @PROJECT_VERSION@
+Libs: -L${libdir} -ldpx
+Cflags: -I${includedir}
