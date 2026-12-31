@@ -1,3 +1,12 @@
+/*
+ * dpx.h - Public C99 API for libdpx (SMPTE ST 268-1 / DPX V2.0 image format)
+ * Copyright (c) 2026 Brad Vrabete (MIT License)
+ *
+ * SMPTE DPX codec features (RLE, 32/64-bit float, 1-bit, YCbCr 100-103,
+ * multi-element, and user-defined data) informed by Patrick A. Palmer's
+ * open-source DPX library (BSD-3-Clause, Copyright (c) 2009 Patrick A. Palmer).
+ */
+
 #ifndef DPX_H
 #define DPX_H
 
@@ -10,8 +19,9 @@ extern "C" {
 #endif
 
 #define LIBDPX_VERSION_MAJOR 1
-#define LIBDPX_VERSION_MINOR 0
+#define LIBDPX_VERSION_MINOR 1
 #define LIBDPX_VERSION_PATCH 0
+#define LIBDPX_VERSION_STRING "1.1.0"
 
 #define DPX_MAGIC_BE 0x53445058u /* "SDPX" */
 #define DPX_MAGIC_LE 0x58504453u /* "XPDS" */
@@ -70,7 +80,11 @@ typedef enum dpx_descriptor {
     DPX_DESC_COMPOSITE = 9,
     DPX_DESC_RGB = 50,
     DPX_DESC_RGBA = 51,
-    DPX_DESC_ABGR = 52
+    DPX_DESC_ABGR = 52,
+    DPX_DESC_CB_Y_CR_Y = 100,    /* YCbCr 4:2:2 (2 components/pixel avg) */
+    DPX_DESC_CB_Y_A_CR_Y_A = 101,/* YCbCrA 4:2:2:4 (3 components/pixel avg) */
+    DPX_DESC_CB_Y_CR = 102,      /* YCbCr 4:4:4 (3 components/pixel) */
+    DPX_DESC_CB_Y_CR_A = 103     /* YCbCrA 4:4:4:4 (4 components/pixel) */
 } dpx_descriptor_t;
 
 typedef struct dpx_file_header {
@@ -189,6 +203,9 @@ typedef struct dpx_io {
     dpx_seek_fn   seek;
 } dpx_io_t;
 
+/* Return library version string (e.g. "1.0.0"). */
+const char *dpx_version(void);
+
 /* Return human-readable error message for a status code. */
 const char *dpx_strerror(dpx_status_t status);
 
@@ -207,8 +224,11 @@ void dpx_header_set_project(dpx_header_t *hdr, const char *project);
 void dpx_header_set_copyright(dpx_header_t *hdr, const char *copyright);
 void dpx_header_set_create_time(dpx_header_t *hdr, const char *create_time);
 
-/* Compute unpacked host-endian pixel buffer size in bytes for an element
- * (8-bit -> 1 byte/sample; 10/12/16-bit -> uint16_t 2 bytes/sample).
+/* Compute unpacked host-endian pixel buffer size in bytes for an element:
+ * - 1-bit / 8-bit -> uint8_t per sample (1-bit values are 0 or 1)
+ * - 10/12/16-bit  -> uint16_t per sample
+ * - 32-bit        -> float per sample
+ * - 64-bit        -> double per sample
  */
 size_t dpx_unpacked_buffer_size(const dpx_header_t *hdr, uint16_t element_index);
 
@@ -221,7 +241,7 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
 
 /* Read/write element 0 (or specific element) via custom I/O callbacks.
  * On read: *out_pixels is allocated with malloc() and must be freed with dpx_free().
- * For 8-bit images, pixels are uint8_t[]; for 10/12/16-bit images, pixels are host-endian uint16_t[].
+ * Sample types: 1/8-bit -> uint8_t[], 10/12/16-bit -> uint16_t[], 32-bit -> float[], 64-bit -> double[].
  */
 dpx_status_t dpx_read_io(const dpx_io_t *io, dpx_header_t *hdr,
                          void **out_pixels, size_t *out_size);
@@ -230,6 +250,18 @@ dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr,
 
 dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t element_index,
                                  void **out_pixels, size_t *out_size);
+
+/* Multi-element and user-defined data I/O:
+ * - element_pixels[i] points to the pixel buffer for element i (0 .. hdr->image.element_count - 1).
+ * - user_data (optional, NULL if none) holds hdr->file.user_size bytes written after the base header.
+ */
+dpx_status_t dpx_write_elements_io(const dpx_io_t *io, const dpx_header_t *hdr,
+                                   const void *const *element_pixels,
+                                   const void *user_data);
+
+/* Read user-defined data block (hdr->file.user_size bytes) into *out_user_data (free with dpx_free). */
+dpx_status_t dpx_read_user_data_io(const dpx_io_t *io, const dpx_header_t *hdr,
+                                   void **out_user_data, size_t *out_size);
 
 /* Convenience wrappers for FILE*, file paths, and memory buffers. */
 dpx_status_t dpx_read_file(const char *path, dpx_header_t *hdr,

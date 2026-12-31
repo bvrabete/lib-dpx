@@ -8,6 +8,8 @@ option(LIBDPX_BUILD_SHARED "Build shared library" ON)
 option(LIBDPX_BUILD_STATIC "Build static library" ON)
 option(LIBDPX_BUILD_TESTS "Build unit tests" ON)
 
+set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
 if(LIBDPX_BUILD_SHARED)
     add_library(dpx_shared SHARED src/dpx.c)
     add_library(libdpx::dpx ALIAS dpx_shared)
