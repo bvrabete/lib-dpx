@@ -6,5 +6,9 @@
         "SDPX",
         "SMPTE",
         "XPDS"
-    ]
+    ],
+    "sonarlint.connectedMode.project": {
+        "connectionId": "bvrabete",
+        "projectKey": "bvrabete_lib-dpx"
+    }
 }
