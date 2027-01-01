@@ -20,8 +20,8 @@ extern "C" {
 
 #define LIBDPX_VERSION_MAJOR 1
 #define LIBDPX_VERSION_MINOR 1
-#define LIBDPX_VERSION_PATCH 0
-#define LIBDPX_VERSION_STRING "1.1.0"
+#define LIBDPX_VERSION_PATCH 1
+#define LIBDPX_VERSION_STRING "1.1.1"
 
 #define DPX_MAGIC_BE 0x53445058u /* "SDPX" */
 #define DPX_MAGIC_LE 0x58504453u /* "XPDS" */
@@ -201,7 +201,7 @@ typedef struct dpx_io {
     dpx_seek_fn seek;
 } dpx_io_t;
 
-/* Return library version string (e.g. "1.0.0"). */
+/* Return library version string (e.g. "1.1.1"). */
 const char *dpx_version(void);
 
 /* Return human-readable error message for a status code. */
