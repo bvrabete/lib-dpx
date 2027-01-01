@@ -18,15 +18,10 @@ static inline uint16_t dpx_read_u16(const uint8_t *p, int little_endian) {
 
 static inline uint32_t dpx_read_u32(const uint8_t *p, int little_endian) {
     if (little_endian) {
-        return (uint32_t)p[0] |
-               ((uint32_t)p[1] << 8) |
-               ((uint32_t)p[2] << 16) |
+        return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
                ((uint32_t)p[3] << 24);
     }
-    return ((uint32_t)p[0] << 24) |
-           ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8)  |
-           (uint32_t)p[3];
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 
 static inline uint64_t dpx_read_u64(const uint8_t *p, int little_endian) {
