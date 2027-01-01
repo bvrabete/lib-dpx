@@ -9,20 +9,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CHECK(cond)                                                          \
-    do {                                                                     \
-        if (!(cond)) {                                                       \
-            fprintf(stderr, "Check failed: %s at %s:%d\n",                   \
-                    #cond, __FILE__, __LINE__);                              \
-            abort();                                                         \
-        }                                                                    \
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            fprintf(stderr, "Check failed: %s at %s:%d\n", #cond, __FILE__, __LINE__);             \
+            abort();                                                                               \
+        }                                                                                          \
     } while (0)
 
 typedef struct mem_ctx {
     uint8_t *buf;
-    size_t   cap;
-    size_t   pos;
-    size_t   max_written;
+    size_t cap;
+    size_t pos;
+    size_t max_written;
 } mem_ctx_t;
 
 static size_t mem_read(void *u, void *dst, size_t sz) {
@@ -47,10 +46,14 @@ static size_t mem_write(void *u, const void *src, size_t sz) {
 static int mem_seek(void *u, int64_t off, int whence) {
     mem_ctx_t *m = (mem_ctx_t *)u;
     int64_t tgt = 0;
-    if (whence == SEEK_SET) tgt = off;
-    else if (whence == SEEK_CUR) tgt = (int64_t)m->pos + off;
-    else if (whence == SEEK_END) tgt = (int64_t)m->cap + off;
-    else return -1;
+    if (whence == SEEK_SET)
+        tgt = off;
+    else if (whence == SEEK_CUR)
+        tgt = (int64_t)m->pos + off;
+    else if (whence == SEEK_END)
+        tgt = (int64_t)m->cap + off;
+    else
+        return -1;
     if (tgt < 0 || (uint64_t)tgt > m->cap) return -1;
     m->pos = (size_t)tgt;
     return 0;
@@ -84,12 +87,13 @@ static void test_header_and_metadata(void) {
 
 static void test_8bit_and_16bit_roundtrip(void) {
     const uint32_t w = 11, h = 7;
-    dpx_endian_t endians[2] = { DPX_ENDIAN_BIG, DPX_ENDIAN_LITTLE };
+    dpx_endian_t endians[2] = {DPX_ENDIAN_BIG, DPX_ENDIAN_LITTLE};
 
     size_t bytes8 = (size_t)w * h * 4;
     uint8_t *px8 = (uint8_t *)malloc(bytes8);
     CHECK(px8 != NULL);
-    for (size_t i = 0; i < bytes8; ++i) px8[i] = (uint8_t)((i * 37) & 0xFFu);
+    for (size_t i = 0; i < bytes8; ++i)
+        px8[i] = (uint8_t)((i * 37) & 0xFFu);
 
     for (int e = 0; e < 2; ++e) {
         dpx_header_t hdr;
@@ -113,7 +117,8 @@ static void test_8bit_and_16bit_roundtrip(void) {
     size_t samples16 = (size_t)w * h * 3;
     uint16_t *px16 = (uint16_t *)malloc(samples16 * 2);
     CHECK(px16 != NULL);
-    for (size_t i = 0; i < samples16; ++i) px16[i] = (uint16_t)((i * 997) & 0xFFFFu);
+    for (size_t i = 0; i < samples16; ++i)
+        px16[i] = (uint16_t)((i * 997) & 0xFFFFu);
 
     for (int e = 0; e < 2; ++e) {
         dpx_header_t hdr;
@@ -140,14 +145,15 @@ static void test_10bit_and_12bit_all_packings(void) {
     uint16_t *px = (uint16_t *)malloc(samples * sizeof(uint16_t));
     CHECK(px != NULL);
 
-    dpx_packing_t packings[3] = { DPX_PACKING_PACKED, DPX_PACKING_FILLED_A, DPX_PACKING_FILLED_B };
-    dpx_endian_t endians[2] = { DPX_ENDIAN_BIG, DPX_ENDIAN_LITTLE };
-    uint8_t depths[2] = { 10, 12 };
+    dpx_packing_t packings[3] = {DPX_PACKING_PACKED, DPX_PACKING_FILLED_A, DPX_PACKING_FILLED_B};
+    dpx_endian_t endians[2] = {DPX_ENDIAN_BIG, DPX_ENDIAN_LITTLE};
+    uint8_t depths[2] = {10, 12};
 
     for (int d = 0; d < 2; ++d) {
         uint8_t depth = depths[d];
         uint16_t mask = (depth == 10) ? 0x3FFu : 0xFFFu;
-        for (size_t i = 0; i < samples; ++i) px[i] = (uint16_t)((i * 73 + 17) & mask);
+        for (size_t i = 0; i < samples; ++i)
+            px[i] = (uint16_t)((i * 73 + 17) & mask);
 
         for (int p = 0; p < 3; ++p) {
             for (int e = 0; e < 2; ++e) {
@@ -175,7 +181,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
     /* 1. RLE (8-bit RGB) */
     const uint32_t w = 16, h = 4;
     uint8_t px8[16 * 4 * 3];
-    for (size_t i = 0; i < sizeof(px8); ++i) px8[i] = (i % 24 < 12) ? 77 : (uint8_t)(i & 0xFFu);
+    for (size_t i = 0; i < sizeof(px8); ++i)
+        px8[i] = (i % 24 < 12) ? 77 : (uint8_t)(i & 0xFFu);
 
     dpx_header_t hdr;
     dpx_header_init(&hdr, w, h, DPX_DESC_RGB, 8, DPX_PACKING_PACKED, DPX_ENDIAN_BIG);
@@ -195,7 +202,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
 
     /* 2. 32-bit float & 64-bit double (BE and LE) */
     float pxf[8 * 2 * 3];
-    for (size_t i = 0; i < 48; ++i) pxf[i] = (float)i * 0.125f - 1.5f;
+    for (size_t i = 0; i < 48; ++i)
+        pxf[i] = (float)i * 0.125f - 1.5f;
     dpx_header_init(&hdr, 8, 2, DPX_DESC_RGB, 32, DPX_PACKING_PACKED, DPX_ENDIAN_LITTLE);
     CHECK(dpx_write_memory(mem, sizeof(mem), &written, &hdr, pxf) == DPX_OK);
     CHECK(dpx_read_memory(mem, written, &out_hdr, &dec, &out_sz) == DPX_OK);
@@ -204,7 +212,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
     dpx_free(dec);
 
     double pxd[4 * 2];
-    for (size_t i = 0; i < 8; ++i) pxd[i] = (double)i * 1.25 - 3.0;
+    for (size_t i = 0; i < 8; ++i)
+        pxd[i] = (double)i * 1.25 - 3.0;
     dpx_header_init(&hdr, 4, 2, DPX_DESC_LUMINANCE, 64, DPX_PACKING_PACKED, DPX_ENDIAN_BIG);
     CHECK(dpx_write_memory(mem, sizeof(mem), &written, &hdr, pxd) == DPX_OK);
     CHECK(dpx_read_memory(mem, written, &out_hdr, &dec, &out_sz) == DPX_OK);
@@ -214,7 +223,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
 
     /* 3. 1-bit bilevel */
     uint8_t px1[10 * 3];
-    for (size_t i = 0; i < sizeof(px1); ++i) px1[i] = (uint8_t)(i % 3 == 0 ? 1 : 0);
+    for (size_t i = 0; i < sizeof(px1); ++i)
+        px1[i] = (uint8_t)(i % 3 == 0 ? 1 : 0);
     dpx_header_init(&hdr, 10, 3, DPX_DESC_ALPHA, 1, DPX_PACKING_PACKED, DPX_ENDIAN_BIG);
     CHECK(dpx_write_memory(mem, sizeof(mem), &written, &hdr, px1) == DPX_OK);
     CHECK(dpx_read_memory(mem, written, &out_hdr, &dec, &out_sz) == DPX_OK);
@@ -224,7 +234,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
 
     /* 4. YCbCr 4:2:2 (100) and 4:4:4 (102) + eol_padding */
     uint8_t yuv422[6 * 2 * 2]; /* width=6 -> 6/2 * 4 = 12 samples/row */
-    for (size_t i = 0; i < sizeof(yuv422); ++i) yuv422[i] = (uint8_t)(16 + i * 5);
+    for (size_t i = 0; i < sizeof(yuv422); ++i)
+        yuv422[i] = (uint8_t)(16 + i * 5);
     dpx_header_init(&hdr, 6, 2, DPX_DESC_CB_Y_CR_Y, 8, DPX_PACKING_PACKED, DPX_ENDIAN_BIG);
     hdr.image.elements[0].eol_padding = 4;
     CHECK(dpx_write_memory(mem, sizeof(mem), &written, &hdr, yuv422) == DPX_OK);
@@ -236,8 +247,8 @@ static void test_rle_float_double_1bit_ycbcr(void) {
 
 static void test_multi_element_and_user_data(void) {
     uint8_t mem[16384];
-    mem_ctx_t wctx = { mem, sizeof(mem), 0, 0 };
-    dpx_io_t wio = { &wctx, NULL, mem_write, mem_seek };
+    mem_ctx_t wctx = {mem, sizeof(mem), 0, 0};
+    dpx_io_t wio = {&wctx, NULL, mem_write, mem_seek};
 
     dpx_header_t hdr;
     dpx_header_init(&hdr, 4, 2, DPX_DESC_RGB, 8, DPX_PACKING_PACKED, DPX_ENDIAN_BIG);
@@ -251,14 +262,16 @@ static void test_multi_element_and_user_data(void) {
 
     uint8_t rgb[4 * 2 * 3];
     uint8_t alpha[4 * 2];
-    for (size_t i = 0; i < sizeof(rgb); ++i) rgb[i] = (uint8_t)(i + 10);
-    for (size_t i = 0; i < sizeof(alpha); ++i) alpha[i] = (uint8_t)(200 + i);
+    for (size_t i = 0; i < sizeof(rgb); ++i)
+        rgb[i] = (uint8_t)(i + 10);
+    for (size_t i = 0; i < sizeof(alpha); ++i)
+        alpha[i] = (uint8_t)(200 + i);
 
-    const void *elems[2] = { rgb, alpha };
+    const void *elems[2] = {rgb, alpha};
     CHECK(dpx_write_elements_io(&wio, &hdr, elems, user_msg) == DPX_OK);
 
-    mem_ctx_t rctx = { mem, wctx.max_written, 0, 0 };
-    dpx_io_t rio = { &rctx, mem_read, NULL, mem_seek };
+    mem_ctx_t rctx = {mem, wctx.max_written, 0, 0};
+    dpx_io_t rio = {&rctx, mem_read, NULL, mem_seek};
 
     dpx_header_t out_hdr;
     void *dec0 = NULL, *dec1 = NULL, *udata = NULL;
@@ -284,7 +297,8 @@ static void test_file_roundtrip_luminance(void) {
     size_t samples = (size_t)w * h;
     uint16_t *px = (uint16_t *)malloc(samples * sizeof(uint16_t));
     CHECK(px != NULL);
-    for (size_t i = 0; i < samples; ++i) px[i] = (uint16_t)((i * 11) & 0x3FFu);
+    for (size_t i = 0; i < samples; ++i)
+        px[i] = (uint16_t)((i * 11) & 0x3FFu);
 
     const char *tmp_path = "test_dpx_luma.dpx";
     dpx_header_t hdr;
