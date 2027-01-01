@@ -32,41 +32,50 @@ static void dpx_copy_str(char *dst, size_t dst_size, const char *src) {
 
 const char *dpx_strerror(dpx_status_t status) {
     switch (status) {
-        case DPX_OK: return "Success";
-        case DPX_ERR_INVALID_ARG: return "Invalid argument";
-        case DPX_ERR_IO: return "I/O error";
-        case DPX_ERR_BAD_MAGIC: return "Invalid DPX magic number";
-        case DPX_ERR_UNSUPPORTED: return "Unsupported DPX feature";
-        case DPX_ERR_CORRUPT: return "Corrupt DPX data";
-        case DPX_ERR_OOM: return "Out of memory";
-        case DPX_ERR_BUFFER_TOO_SMALL: return "Output buffer too small";
-        default: return "Unknown error";
+    case DPX_OK:
+        return "Success";
+    case DPX_ERR_INVALID_ARG:
+        return "Invalid argument";
+    case DPX_ERR_IO:
+        return "I/O error";
+    case DPX_ERR_BAD_MAGIC:
+        return "Invalid DPX magic number";
+    case DPX_ERR_UNSUPPORTED:
+        return "Unsupported DPX feature";
+    case DPX_ERR_CORRUPT:
+        return "Corrupt DPX data";
+    case DPX_ERR_OOM:
+        return "Out of memory";
+    case DPX_ERR_BUFFER_TOO_SMALL:
+        return "Output buffer too small";
+    default:
+        return "Unknown error";
     }
 }
 
 uint8_t dpx_descriptor_components(uint8_t descriptor) {
     switch (descriptor) {
-        case DPX_DESC_RED:
-        case DPX_DESC_GREEN:
-        case DPX_DESC_BLUE:
-        case DPX_DESC_ALPHA:
-        case DPX_DESC_LUMINANCE:
-        case DPX_DESC_DEPTH:
-            return 1;
-        case DPX_DESC_CHROMINANCE:
-        case DPX_DESC_COMPOSITE:
-        case DPX_DESC_CB_Y_CR_Y:
-            return 2;
-        case DPX_DESC_RGB:
-        case DPX_DESC_CB_Y_A_CR_Y_A:
-        case DPX_DESC_CB_Y_CR:
-            return 3;
-        case DPX_DESC_RGBA:
-        case DPX_DESC_ABGR:
-        case DPX_DESC_CB_Y_CR_A:
-            return 4;
-        default:
-            return 0;
+    case DPX_DESC_RED:
+    case DPX_DESC_GREEN:
+    case DPX_DESC_BLUE:
+    case DPX_DESC_ALPHA:
+    case DPX_DESC_LUMINANCE:
+    case DPX_DESC_DEPTH:
+        return 1;
+    case DPX_DESC_CHROMINANCE:
+    case DPX_DESC_COMPOSITE:
+    case DPX_DESC_CB_Y_CR_Y:
+        return 2;
+    case DPX_DESC_RGB:
+    case DPX_DESC_CB_Y_A_CR_Y_A:
+    case DPX_DESC_CB_Y_CR:
+        return 3;
+    case DPX_DESC_RGBA:
+    case DPX_DESC_ABGR:
+    case DPX_DESC_CB_Y_CR_A:
+        return 4;
+    default:
+        return 0;
     }
 }
 
@@ -82,14 +91,19 @@ static size_t dpx_row_sample_count(uint32_t width, uint8_t descriptor) {
 
 static size_t dpx_unpacked_bpc(uint8_t bit_depth) {
     switch (bit_depth) {
-        case 1:
-        case 8:  return 1u;
-        case 10:
-        case 12:
-        case 16: return 2u;
-        case 32: return 4u;
-        case 64: return 8u;
-        default: return 0u;
+    case 1:
+    case 8:
+        return 1u;
+    case 10:
+    case 12:
+    case 16:
+        return 2u;
+    case 32:
+        return 4u;
+    case 64:
+        return 8u;
+    default:
+        return 0u;
     }
 }
 
@@ -99,8 +113,8 @@ static uint32_t dpx_max_code_val(uint8_t bit_depth) {
 }
 
 void dpx_header_init(dpx_header_t *hdr, uint32_t width, uint32_t height,
-                     dpx_descriptor_t descriptor, uint8_t bit_depth,
-                     dpx_packing_t packing, dpx_endian_t endian) {
+                     dpx_descriptor_t descriptor, uint8_t bit_depth, dpx_packing_t packing,
+                     dpx_endian_t endian) {
     if (!hdr) return;
     memset(hdr, 0xFF, sizeof(*hdr));
     hdr->endian = endian;
@@ -212,6 +226,7 @@ size_t dpx_unpacked_buffer_size(const dpx_header_t *hdr, uint16_t element_index)
     size_t row_samples = dpx_row_sample_count(hdr->image.pixels_per_line, el->descriptor);
     size_t h = hdr->image.lines_per_element;
     size_t bpc = dpx_unpacked_bpc(el->bit_depth);
+    if (h == 0 || bpc == 0) return 0;
 
     if (row_samples > SIZE_MAX / h) return 0;
     size_t total_samples = row_samples * h;
@@ -219,33 +234,34 @@ size_t dpx_unpacked_buffer_size(const dpx_header_t *hdr, uint16_t element_index)
     return total_samples * bpc;
 }
 
-static size_t dpx_row_packed_bytes(uint32_t width, uint8_t descriptor, uint8_t bit_depth, uint16_t packing) {
+static size_t dpx_row_packed_bytes(uint32_t width, uint8_t descriptor, uint8_t bit_depth,
+                                   uint16_t packing) {
     size_t row_samples = dpx_row_sample_count(width, descriptor);
     switch (bit_depth) {
-        case 1:
-            return ((row_samples + 31u) / 32u) * 4u;
-        case 8:
-            return row_samples;
-        case 16:
-            return row_samples * 2u;
-        case 32:
-            return row_samples * 4u;
-        case 64:
-            return row_samples * 8u;
-        case 10:
-            if (packing == DPX_PACKING_PACKED) {
-                size_t bits = row_samples * 10u;
-                return ((bits + 31u) / 32u) * 4u;
-            }
-            return ((row_samples + 2u) / 3u) * 4u;
-        case 12:
-            if (packing == DPX_PACKING_PACKED) {
-                size_t bits = row_samples * 12u;
-                return ((bits + 31u) / 32u) * 4u;
-            }
-            return row_samples * 2u;
-        default:
-            return 0;
+    case 1:
+        return ((row_samples + 31u) / 32u) * 4u;
+    case 8:
+        return row_samples;
+    case 16:
+        return row_samples * 2u;
+    case 32:
+        return row_samples * 4u;
+    case 64:
+        return row_samples * 8u;
+    case 10:
+        if (packing == DPX_PACKING_PACKED) {
+            size_t bits = row_samples * 10u;
+            return ((bits + 31u) / 32u) * 4u;
+        }
+        return ((row_samples + 2u) / 3u) * 4u;
+    case 12:
+        if (packing == DPX_PACKING_PACKED) {
+            size_t bits = row_samples * 12u;
+            return ((bits + 31u) / 32u) * 4u;
+        }
+        return row_samples * 2u;
+    default:
+        return 0;
     }
 }
 
@@ -334,7 +350,8 @@ dpx_status_t dpx_header_decode(dpx_header_t *hdr, const uint8_t *buf, size_t buf
     memcpy(hdr->source.creation_time, sh + 124, 24);
     memcpy(hdr->source.input_device, sh + 148, 32);
     memcpy(hdr->source.input_serial, sh + 180, 32);
-    for (int i = 0; i < 4; ++i) hdr->source.border[i] = dpx_read_u16(sh + 212 + (size_t)i * 2, le);
+    for (int i = 0; i < 4; ++i)
+        hdr->source.border[i] = dpx_read_u16(sh + 212 + (size_t)i * 2, le);
     hdr->source.aspect_ratio[0] = dpx_read_u32(sh + 220, le);
     hdr->source.aspect_ratio[1] = dpx_read_u32(sh + 224, le);
     hdr->source.x_scanned_size = dpx_read_f32(sh + 228, le);
@@ -440,7 +457,8 @@ dpx_status_t dpx_header_encode(const dpx_header_t *hdr, uint8_t *buf, size_t buf
     memcpy(sh + 124, hdr->source.creation_time, 24);
     memcpy(sh + 148, hdr->source.input_device, 32);
     memcpy(sh + 180, hdr->source.input_serial, 32);
-    for (int i = 0; i < 4; ++i) dpx_write_u16(sh + 212 + (size_t)i * 2, hdr->source.border[i], le);
+    for (int i = 0; i < 4; ++i)
+        dpx_write_u16(sh + 212 + (size_t)i * 2, hdr->source.border[i], le);
     dpx_write_u32(sh + 220, hdr->source.aspect_ratio[0], le);
     dpx_write_u32(sh + 224, hdr->source.aspect_ratio[1], le);
     dpx_write_f32(sh + 228, hdr->source.x_scanned_size, le);
@@ -504,8 +522,8 @@ static int dpx_io_write_exact(const dpx_io_t *io, const void *src, size_t size) 
     return DPX_OK;
 }
 
-static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
-                           uint8_t bit_depth, uint16_t packing, int le) {
+static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples, uint8_t bit_depth,
+                           uint16_t packing, int le) {
     if (bit_depth == 1) {
         uint8_t *out = (uint8_t *)dst;
         for (size_t i = 0; i < row_samples; ++i) {
@@ -612,8 +630,8 @@ static void dpx_unpack_row(const uint8_t *src, void *dst, size_t row_samples,
     }
 }
 
-static void dpx_pack_row(const void *src, uint8_t *dst, size_t row_samples,
-                         uint8_t bit_depth, uint16_t packing, int le) {
+static void dpx_pack_row(const void *src, uint8_t *dst, size_t row_samples, uint8_t bit_depth,
+                         uint16_t packing, int le) {
     if (bit_depth == 1) {
         const uint8_t *in = (const uint8_t *)src;
         size_t packed_bytes = ((row_samples + 31u) / 32u) * 4u;
@@ -791,15 +809,18 @@ static dpx_status_t dpx_rle_read_row(const dpx_io_t *io, uint8_t *dst, size_t ex
     }
 }
 
-static dpx_status_t dpx_read_header_internal(const dpx_io_t *io, dpx_header_t *hdr, size_t *out_hdr_read) {
+static dpx_status_t dpx_read_header_internal(const dpx_io_t *io, dpx_header_t *hdr,
+                                             size_t *out_hdr_read) {
     uint8_t hdr_buf[DPX_MIN_HEADER_SIZE];
     if (dpx_io_read_exact(io, hdr_buf, DPX_GENERIC_HEADER_SIZE) != DPX_OK) return DPX_ERR_IO;
 
-    int le = (hdr_buf[0] == 'X' && hdr_buf[1] == 'P' && hdr_buf[2] == 'D' && hdr_buf[3] == 'S') ? 1 : 0;
+    int le =
+        (hdr_buf[0] == 'X' && hdr_buf[1] == 'P' && hdr_buf[2] == 'D' && hdr_buf[3] == 'S') ? 1 : 0;
     uint32_t ind_size = dpx_read_u32(hdr_buf + 28, le);
     size_t hdr_read = DPX_GENERIC_HEADER_SIZE;
     if (ind_size >= DPX_INDUSTRY_HEADER_SIZE) {
-        if (dpx_io_read_exact(io, hdr_buf + DPX_GENERIC_HEADER_SIZE, DPX_INDUSTRY_HEADER_SIZE) != DPX_OK) {
+        if (dpx_io_read_exact(io, hdr_buf + DPX_GENERIC_HEADER_SIZE, DPX_INDUSTRY_HEADER_SIZE) !=
+            DPX_OK) {
             return DPX_ERR_IO;
         }
         hdr_read = DPX_MIN_HEADER_SIZE;
@@ -873,8 +894,8 @@ dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t
                 return DPX_ERR_IO;
             }
         }
-        dpx_unpack_row(row_buf, pixels + (size_t)y * row_unpacked, row_samples,
-                       el->bit_depth, el->packing, file_le);
+        dpx_unpack_row(row_buf, pixels + (size_t)y * row_unpacked, row_samples, el->bit_depth,
+                       el->packing, file_le);
     }
 
     free(row_buf);
@@ -883,8 +904,8 @@ dpx_status_t dpx_read_element_io(const dpx_io_t *io, dpx_header_t *hdr, uint16_t
     return DPX_OK;
 }
 
-dpx_status_t dpx_read_io(const dpx_io_t *io, dpx_header_t *hdr,
-                         void **out_pixels, size_t *out_size) {
+dpx_status_t dpx_read_io(const dpx_io_t *io, dpx_header_t *hdr, void **out_pixels,
+                         size_t *out_size) {
     return dpx_read_element_io(io, hdr, 0, out_pixels, out_size);
 }
 
@@ -910,8 +931,7 @@ dpx_status_t dpx_read_user_data_io(const dpx_io_t *io, const dpx_header_t *hdr,
 }
 
 dpx_status_t dpx_write_elements_io(const dpx_io_t *io, const dpx_header_t *hdr,
-                                   const void *const *element_pixels,
-                                   const void *user_data) {
+                                   const void *const *element_pixels, const void *user_data) {
     if (!io || !io->write || !hdr || !element_pixels) return DPX_ERR_INVALID_ARG;
     if (hdr->image.element_count == 0 || hdr->image.element_count > DPX_MAX_ELEMENTS) {
         return DPX_ERR_INVALID_ARG;
@@ -990,8 +1010,8 @@ dpx_status_t dpx_write_elements_io(const dpx_io_t *io, const dpx_header_t *hdr,
 
         const uint8_t *in_bytes = (const uint8_t *)element_pixels[e];
         for (uint32_t y = 0; y < out_hdr.image.lines_per_element; ++y) {
-            dpx_pack_row(in_bytes + (size_t)y * row_unpacked, row_buf, row_samples,
-                         el->bit_depth, el->packing, file_le);
+            dpx_pack_row(in_bytes + (size_t)y * row_unpacked, row_buf, row_samples, el->bit_depth,
+                         el->packing, file_le);
             if (el->encoding == DPX_ENCODING_RLE) {
                 size_t rle_len = dpx_rle_compress_bytes(row_buf, row_stride, rle_buf);
                 if (dpx_io_write_exact(io, rle_buf, rle_len) != DPX_OK) {
@@ -1036,10 +1056,9 @@ dpx_status_t dpx_write_elements_io(const dpx_io_t *io, const dpx_header_t *hdr,
     return DPX_OK;
 }
 
-dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr,
-                          const void *pixels) {
-    if (!pixels) return DPX_ERR_INVALID_ARG;
-    const void *arr[1] = { pixels };
+dpx_status_t dpx_write_io(const dpx_io_t *io, const dpx_header_t *hdr, const void *pixels) {
+    if (!hdr || !pixels || hdr->image.element_count != 1) return DPX_ERR_INVALID_ARG;
+    const void *arr[1] = {pixels};
     return dpx_write_elements_io(io, hdr, arr, NULL);
 }
 
@@ -1058,22 +1077,20 @@ static int dpx_fp_seek(void *user, int64_t offset, int whence) {
 #endif
 }
 
-dpx_status_t dpx_read_fp(FILE *fp, dpx_header_t *hdr,
-                         void **out_pixels, size_t *out_size) {
+dpx_status_t dpx_read_fp(FILE *fp, dpx_header_t *hdr, void **out_pixels, size_t *out_size) {
     if (!fp) return DPX_ERR_INVALID_ARG;
-    dpx_io_t io = { fp, dpx_fp_read, NULL, dpx_fp_seek };
+    dpx_io_t io = {fp, dpx_fp_read, NULL, dpx_fp_seek};
     return dpx_read_io(&io, hdr, out_pixels, out_size);
 }
 
-dpx_status_t dpx_write_fp(FILE *fp, const dpx_header_t *hdr,
-                          const void *pixels) {
+dpx_status_t dpx_write_fp(FILE *fp, const dpx_header_t *hdr, const void *pixels) {
     if (!fp) return DPX_ERR_INVALID_ARG;
-    dpx_io_t io = { fp, NULL, dpx_fp_write, dpx_fp_seek };
+    dpx_io_t io = {fp, NULL, dpx_fp_write, dpx_fp_seek};
     return dpx_write_io(&io, hdr, pixels);
 }
 
-dpx_status_t dpx_read_file(const char *path, dpx_header_t *hdr,
-                           void **out_pixels, size_t *out_size) {
+dpx_status_t dpx_read_file(const char *path, dpx_header_t *hdr, void **out_pixels,
+                           size_t *out_size) {
     if (!path) return DPX_ERR_INVALID_ARG;
     FILE *fp = fopen(path, "rb");
     if (!fp) return DPX_ERR_IO;
@@ -1082,8 +1099,7 @@ dpx_status_t dpx_read_file(const char *path, dpx_header_t *hdr,
     return st;
 }
 
-dpx_status_t dpx_write_file(const char *path, const dpx_header_t *hdr,
-                            const void *pixels) {
+dpx_status_t dpx_write_file(const char *path, const dpx_header_t *hdr, const void *pixels) {
     if (!path) return DPX_ERR_INVALID_ARG;
     FILE *fp = fopen(path, "wb");
     if (!fp) return DPX_ERR_IO;
@@ -1095,9 +1111,9 @@ dpx_status_t dpx_write_file(const char *path, const dpx_header_t *hdr,
 /* Memory adapters */
 typedef struct dpx_mem_stream {
     uint8_t *buf;
-    size_t   size;
-    size_t   pos;
-    size_t   max_written;
+    size_t size;
+    size_t pos;
+    size_t max_written;
 } dpx_mem_stream_t;
 
 static size_t dpx_mem_read(void *user, void *dst, size_t size) {
@@ -1122,28 +1138,32 @@ static size_t dpx_mem_write(void *user, const void *src, size_t size) {
 static int dpx_mem_seek(void *user, int64_t offset, int whence) {
     dpx_mem_stream_t *m = (dpx_mem_stream_t *)user;
     int64_t target = 0;
-    if (whence == SEEK_SET) target = offset;
-    else if (whence == SEEK_CUR) target = (int64_t)m->pos + offset;
-    else if (whence == SEEK_END) target = (int64_t)m->size + offset;
-    else return -1;
+    if (whence == SEEK_SET)
+        target = offset;
+    else if (whence == SEEK_CUR)
+        target = (int64_t)m->pos + offset;
+    else if (whence == SEEK_END)
+        target = (int64_t)m->size + offset;
+    else
+        return -1;
     if (target < 0 || (uint64_t)target > m->size) return -1;
     m->pos = (size_t)target;
     return 0;
 }
 
-dpx_status_t dpx_read_memory(const void *data, size_t size, dpx_header_t *hdr,
-                             void **out_pixels, size_t *out_size) {
+dpx_status_t dpx_read_memory(const void *data, size_t size, dpx_header_t *hdr, void **out_pixels,
+                             size_t *out_size) {
     if (!data || size < DPX_GENERIC_HEADER_SIZE) return DPX_ERR_INVALID_ARG;
-    dpx_mem_stream_t m = { (uint8_t *)data, size, 0, 0 };
-    dpx_io_t io = { &m, dpx_mem_read, NULL, dpx_mem_seek };
+    dpx_mem_stream_t m = {(uint8_t *)data, size, 0, 0};
+    dpx_io_t io = {&m, dpx_mem_read, NULL, dpx_mem_seek};
     return dpx_read_io(&io, hdr, out_pixels, out_size);
 }
 
 dpx_status_t dpx_write_memory(void *data, size_t capacity, size_t *out_written,
                               const dpx_header_t *hdr, const void *pixels) {
     if (!data || capacity < DPX_MIN_HEADER_SIZE) return DPX_ERR_BUFFER_TOO_SMALL;
-    dpx_mem_stream_t m = { (uint8_t *)data, capacity, 0, 0 };
-    dpx_io_t io = { &m, NULL, dpx_mem_write, dpx_mem_seek };
+    dpx_mem_stream_t m = {(uint8_t *)data, capacity, 0, 0};
+    dpx_io_t io = {&m, NULL, dpx_mem_write, dpx_mem_seek};
     dpx_status_t st = dpx_write_io(&io, hdr, pixels);
     if (out_written) *out_written = m.max_written;
     return st;
